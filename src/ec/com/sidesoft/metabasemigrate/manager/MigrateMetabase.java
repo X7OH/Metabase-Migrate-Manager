@@ -1,0 +1,934 @@
+package ec.com.sidesoft.metabasemigrate.manager;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+import org.apache.http.HttpEntity;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpGet;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
+import org.apache.http.util.EntityUtils;
+import org.apache.log4j.Logger;
+import org.codehaus.jettison.json.JSONArray;
+import org.codehaus.jettison.json.JSONException;
+import org.codehaus.jettison.json.JSONObject;
+
+import ec.com.sidesoft.metabasemigrate.manager.util.ConfigUtil;
+import ec.com.sidesoft.metabasemigrate.manager.util.LoggerUtil;
+
+public class MigrateMetabase {
+	private static final Logger log = Logger.getLogger(MigrateMetabase.class);
+    static Properties props = ConfigUtil.getMetabseProperties();
+
+    private static String apiKey;
+    private static String url; 
+    private static String ApiSessionUR;
+    private static String ApiSessionUM;
+    private static String endpoint;
+    
+    static {
+        try {
+            url = getUrl();
+            ApiSessionUR= getApiSessionUser(getUsRootEmail(), getUsRootPassword());
+            apiKey = getApiKeyUsRoot();
+            endpoint = url + "/api/collection";
+        } catch (IOException | JSONException e) {
+            log.error("Failed to initialize API key or URL", e);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+
+    	LoggerUtil logutil = new LoggerUtil();
+        logutil.initLogging();
+        try {
+          MigrateMetabase ma = new MigrateMetabase();
+          ma.initSyncMetabase();
+        } catch (Exception e) {
+            System.err.println("Error crítico al iniciar la aplicación: " + e.getMessage());
+        }   
+    }
+    
+    
+    public void initSyncMetabase() throws Exception {
+//        this.log.info(String.format("URMETABASE_API_KEY: %s", apiKey));
+        this.log.info(String.format("METABASE_URL: %s", url));
+        
+        // Obtener y procesar gráficas por categoría
+        String personalId = getPersonalCollectionId();
+	    if (personalId == null) {
+	        System.err.println("No se pudo obtener la colección personal");
+	    }
+
+	    JSONArray subcollections = getSubcollections(personalId);
+	    
+//	    try (CloseableHttpClient client = HttpClients.createDefault()) {
+//            duplicateCardToCollection(60, 14, client);
+//        }
+//	    JSONArray result= getSubcollections(personalId);
+//	    Map<String, List<String>> resultfor = parseSubcollections(result);
+//	    PrintColeccionsAndEstandar(resultfor);
+	    
+	    migratePersonalCollectionsFromRootToUser();
+//	    migrateFromEstandarInPersonalRoot();
+//	    
+	    
+//	    Integer estandarId = getCollectionIdByName("Estandar");
+//	    JSONArray personalCollections = getChildCollectionNames(Integer.parseInt(getPersonalCollectionId()));
+//	    JSONArray estandarCollections = getChildCollectionNamesEstandar(estandarId);
+//
+//	    MigrateColeccionsToEstandarRecursively(personalCollections, estandarCollections, estandarId);
+
+//	    return new JSONObject().put("subcollections", subcollections);
+//	    return processSubcollections(subcollections);
+        
+	}
+    
+    public static Map<String, List<String>> parseSubcollections(JSONArray json) throws JSONException {
+        Map<String, List<String>> result = new HashMap<>();
+
+        for (int i = 0; i < json.length(); i++) {
+            JSONObject subcollection = json.getJSONObject(i);
+            String groupName = subcollection.optString("name", "SinNombre");
+            JSONArray children = subcollection.optJSONArray("children");
+
+            List<String> subnames = new ArrayList<>();
+            if (children != null) {
+                for (int j = 0; j < children.length(); j++) {
+                    JSONObject child = children.getJSONObject(j);
+                    subnames.add(child.optString("name", "SinNombre"));
+                }
+            }
+
+            result.put(groupName, subnames);
+        }
+
+        return result;
+    }
+    
+//    public void MostrarUsuarios() {
+//    	try (CloseableHttpClient client = HttpClients.createDefault()) {
+//    		String endpoint=url+"/user";
+//            HttpGet get = new HttpGet(endpoint);
+//            get.setHeader("X-API-Key", apiKey);
+//            get.setHeader("X-Metabase-Session", ApiSessionUR);
+//
+//            try (CloseableHttpResponse response = client.execute(get)) {
+//                String result = EntityUtils.toString(response.getEntity());
+//                JSONArray collections = new JSONArray(result);
+//
+//                for (int i = 0; i < collections.length(); i++) {
+//                    JSONObject collection = collections.getJSONObject(i);
+//                    if (collectionName.equalsIgnoreCase(collection.optString("name"))) {
+//                    	System.out.println("Id de estandar: "+collection.getInt("id"));
+//                        return collection.getInt("id");
+//                    }
+//                }
+//            }
+//        }
+//    }
+
+    
+    public static Integer getCollectionIdByName(String collectionName) throws IOException, JSONException {
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-Metabase-Session", ApiSessionUR);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONArray collections = new JSONArray(result);
+
+                for (int i = 0; i < collections.length(); i++) {
+                    JSONObject collection = collections.getJSONObject(i);
+                    if (collectionName.equalsIgnoreCase(collection.optString("name"))) {
+                    	System.out.println("Id de estandar: "+collection.getInt("id"));
+                        return collection.getInt("id");
+                    }
+                }
+            }
+        }
+        return null;
+    }
+    
+    public static JSONObject findCollectionByName(JSONArray collections, String name) throws JSONException {
+        for (int i = 0; i < collections.length(); i++) {
+            JSONObject item = collections.getJSONObject(i);
+            if (item.optString("name").equalsIgnoreCase(name)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    
+    public static JSONObject findCollectionByNameInChildren(JSONObject parent, String name) throws JSONException {
+        if (!parent.has("children")) return null;
+        JSONArray children = parent.getJSONArray("children");
+
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject item = children.getJSONObject(i);
+            if (item.has("children") && name.equalsIgnoreCase(item.getString("name"))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    
+
+    // Verifica si una card con nombre dado existe en un JSONArray
+    public static boolean containsCardWithName(JSONArray children, String cardName) throws IOException, JSONException  {
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject item = children.getJSONObject(i);
+            if ("card".equalsIgnoreCase(item.optString("type")) &&
+                cardName.equalsIgnoreCase(item.optString("name"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    
+    
+    public void MigrateColeccionsToEstandarRecursively(JSONArray personalCollections, JSONArray estandarCollections, int estandarId) throws IOException, JSONException {
+    	try (CloseableHttpClient client = HttpClients.createDefault()) {
+    		String indent=" ";
+            for (int i = 0; i < personalCollections.length(); i++) {
+                JSONObject personalItem = personalCollections.getJSONObject(i);
+
+                if (!personalItem.has("children")) continue;
+
+                String personalName = personalItem.getString("name");
+
+                // Verifica si existe en el nivel actual
+                JSONObject estandarItem = findCollectionByName(estandarCollections, personalName);
+                int collectionId;
+                JSONArray estandarChildren;
+
+                if (estandarItem == null) {
+                    collectionId = createCollection(personalName, estandarId, client);
+                    estandarItem = new JSONObject();
+                    estandarItem.put("id", collectionId);
+                    estandarItem.put("name", personalName);
+                    estandarChildren = new JSONArray();
+                    estandarItem.put("children", estandarChildren);
+                    estandarCollections.put(estandarItem);
+                    System.out.println(indent + "🟢 Creada colección: " + personalName);
+                } else {
+                    collectionId = estandarItem.getInt("id");
+                    estandarChildren = estandarItem.optJSONArray("children");
+                    if (estandarChildren == null) {
+                        estandarChildren = new JSONArray();
+                        estandarItem.put("children", estandarChildren);
+                    }
+                    System.out.println(indent + "🔄 Ya existe colección: " + personalName);
+                }
+
+                JSONArray personalChildren = personalItem.optJSONArray("children");
+                if (personalChildren != null && personalChildren.length() > 0) {
+//                    // ⚠️ ¡Aquí pasas los hijos existentes para que no se dupliquen!
+//                    MigrateColeccionsToEstandarRecursively(personalChildren, estandarChildren, collectionId );
+                	for (int j = 0; j < personalChildren.length(); j++) {
+                        JSONObject child = personalChildren.getJSONObject(j);
+
+                        if (child.has("children")) {
+                            // Subcolección → recursivo
+                            MigrateColeccionsToEstandarRecursively(new JSONArray().put(child), estandarChildren, collectionId);
+                        } else {
+                            int itemId = child.getInt("id");
+                            String itemType = child.optString("type");
+                            String itemName = child.optString("name");
+
+                            // Verifica si ya existe (evita duplicar por nombre)
+                            if (!existsByName(estandarChildren, itemName)) {
+                                if ("card".equalsIgnoreCase(itemType)) {
+                                    duplicateCardToCollection(itemId, collectionId, client);
+                                } else if ("dashboard".equalsIgnoreCase(itemType)) {
+//                                    duplicateDashboardToCollection(itemId, collectionId, client);
+                                	duplicateDashboardToCollection(itemId, collectionId, client, ApiSessionUM);
+                                } else {
+                                    System.out.println(indent + "❌ Tipo no soportado: " + itemType + " (" + itemName + ")");
+                                }
+                            } else {
+                                System.out.println(indent + "⏩ Ya existe ítem: " + itemName);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public static boolean existsByName(JSONArray items, String name) throws JSONException {
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject obj = items.getJSONObject(i);
+            if (obj.optString("name").equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+//    public static void duplicateDashboardToCollection(int sourceDashboardId, int targetCollectionId, CloseableHttpClient client) throws IOException, JSONException {
+//        HttpGet get = new HttpGet(url + "/api/dashboard/" + sourceDashboardId);
+//        get.setHeader("X-API-Key", apiKey);
+//        get.setHeader("X-Metabase-Session", ApiSessionUR);
+//
+//        JSONObject originalDashboard;
+//        try (CloseableHttpResponse response = client.execute(get)) {
+//            String json = EntityUtils.toString(response.getEntity());
+//            originalDashboard = new JSONObject(json);
+//        }
+//
+//        originalDashboard.put("collection_id", targetCollectionId);
+//        originalDashboard.put("description", "Copia automática desde Java");
+//
+//        HttpPost post = new HttpPost(url + "/api/dashboard");
+//        post.setHeader("X-API-Key", apiKey);
+//        post.setHeader("X-Metabase-Session", ApiSessionUR);
+//        post.setHeader("Content-Type", "application/json");
+//        post.setEntity(new StringEntity(originalDashboard.toString(), "UTF-8"));
+//
+//        try (CloseableHttpResponse response = client.execute(post)) {
+//            String result = EntityUtils.toString(response.getEntity());
+//            JSONObject resJson = new JSONObject(result);
+//            System.out.println("✅ Dashboard duplicado: " + resJson.getString("name") + " → ID nuevo: " + resJson.getInt("id"));
+//        }
+//    }
+    public static void duplicateDashboardToCollection(int sourceDashboardId, int targetCollectionId, CloseableHttpClient client, String sessionToken) throws IOException, JSONException {
+        HttpGet get = new HttpGet(url + "/api/dashboard/" + sourceDashboardId);
+        get.setHeader("X-Metabase-Session", sessionToken);
+
+        JSONObject originalDashboard;
+        try (CloseableHttpResponse response = client.execute(get)) {
+            String json = EntityUtils.toString(response.getEntity());
+            originalDashboard = new JSONObject(json);
+        }
+
+        // Eliminar campos que no se deben reenviar
+        originalDashboard.remove("id");
+        originalDashboard.remove("creator_id");
+        originalDashboard.put("collection_id", targetCollectionId);
+        originalDashboard.put("description", "Copia automática desde Java");
+
+        // ⚠️ Limpieza de ordered_cards para evitar errores
+        if (originalDashboard.has("ordered_cards")) {
+            JSONArray cards = originalDashboard.getJSONArray("ordered_cards");
+            JSONArray cleanedCards = new JSONArray();
+
+            for (int i = 0; i < cards.length(); i++) {
+                JSONObject card = cards.getJSONObject(i);
+
+                // Verifica que tenga ID de card
+                if (!card.has("card_id")) {
+                    System.out.println("⛔ Card sin ID en dashboard, se omite.");
+                    continue;
+                }
+
+                JSONObject cleaned = new JSONObject();
+                cleaned.put("card_id", card.getInt("card_id"));
+                cleaned.put("sizeX", card.optInt("sizeX", 2));
+                cleaned.put("sizeY", card.optInt("sizeY", 2));
+                cleaned.put("col", card.optInt("col", 0));
+                cleaned.put("row", card.optInt("row", 0));
+                cleanedCards.put(cleaned);
+            }
+
+            originalDashboard.put("ordered_cards", cleanedCards);
+        }
+
+        // Envío del POST para crear el dashboard duplicado
+        HttpPost post = new HttpPost(url + "/api/dashboard");
+        post.setHeader("X-Metabase-Session", sessionToken);
+        post.setHeader("Content-Type", "application/json");
+        post.setEntity(new StringEntity(originalDashboard.toString(), StandardCharsets.UTF_8));
+
+        try (CloseableHttpResponse response = client.execute(post)) {
+            String result = EntityUtils.toString(response.getEntity());
+            int statusCode = response.getStatusLine().getStatusCode();
+
+            if (statusCode >= 400) {
+                System.err.println("❌ Error copiando dashboard: " + result);
+                return;
+            }
+
+            JSONObject jsonResponse = new JSONObject(result);
+            System.out.println("✅ Dashboard duplicado: " + jsonResponse.getString("name") + " → ID nuevo: " + jsonResponse.getInt("id"));
+        }
+    }
+
+
+    
+    public void PrintColeccionsAndEstandar(Map<String, List<String>> PSubColecctionNames) throws IOException, JSONException {
+        Integer estandarId = getCollectionIdByName("Estandar");
+        if (estandarId == null) throw new RuntimeException("❌ No se encontró la colección 'Estandar'");
+
+        // Obtener lista de nombres ya existentes bajo 'Estandar'
+        JSONArray coleccionesYaCopiadas = getChildCollectionNamesEstandar(estandarId);
+        System.out.println("Datos de Coleccion Estandar"+"\n"+coleccionesYaCopiadas.toString(2));
+        
+//        String PersonalId= getPersonalCollectionId();
+//        JSONArray coleccionesPersonal = getChildCollectionNames(Integer.parseInt(PersonalId) );
+//        System.out.println("Colecciones de Coleccion Personal sin Estandar"+"\n"+coleccionesPersonal.toString(2));
+
+    }
+    public static JSONArray getChildCollectionNames(int parentId, String sessionToken) throws IOException, JSONException  {	
+    	JSONArray children = new JSONArray();
+        
+        // Endpoint para obtener todos los items de la colección principal
+        String endpoint = url + "/api/collection/" + parentId + "/items";
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-Metabase-Session", ApiSessionUR);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONObject jsonResponse = new JSONObject(result);
+                JSONArray items = jsonResponse.getJSONArray("data");
+                
+                
+                	for (int i = 0; i < items.length(); i++) {
+                        JSONObject item = items.getJSONObject(i);
+                        String model = item.optString("model");
+                        
+                        if ("collection".equals(model)) {
+                            String collectionName = item.optString("name");
+                            
+                            // --- Lógica de filtrado correcta ---
+                            // Si el nombre de la colección es "Estandar", la omitimos y pasamos al siguiente item
+                            if ("Estandar".equals(collectionName)) {
+                                continue;
+                            }
+                            // --- Fin de la lógica de filtrado ---
+                            
+                            int collectionId = item.getInt("id");
+                            
+                            JSONObject collectionObj = new JSONObject();
+                            collectionObj.put("id", collectionId);
+                            collectionObj.put("name", collectionName);
+                            
+                            // Llamada recursiva para obtener hijos y gráficas de esta colección
+                            JSONArray subItems = getChildCollectionNames(collectionId, sessionToken);
+                            
+                            if (subItems.length() > 0) {
+                                collectionObj.put("children", subItems);
+                            }
+                            
+                            children.put(collectionObj);
+                            
+                        } 
+                        else {
+                            int cardId = item.getInt("id");
+                            String cardName = item.optString("name");
+                            
+                            JSONObject cardObj = new JSONObject();
+                            cardObj.put("id", cardId);
+                            cardObj.put("name", cardName);
+                            cardObj.put("type", model);
+                            
+                            children.put(cardObj);
+                        }
+                    }
+                }
+            }
+            return children;
+        }
+    
+    public static JSONArray getChildCollectionNamesEstandar(int parentId) throws IOException, JSONException {
+    	JSONArray children = new JSONArray();
+        
+        // Endpoint para obtener todos los items de la colección principal
+        String endpoint = url + "/api/collection/" + parentId + "/items";
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-API-Key", apiKey);
+            get.setHeader("X-Metabase-Session", ApiSessionUR);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONObject jsonResponse = new JSONObject(result);
+                JSONArray items = jsonResponse.getJSONArray("data");
+
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.getJSONObject(i);
+                    String model = item.optString("model");
+                    
+                    if ("collection".equals(model)) {
+                        int collectionId = item.getInt("id");
+                        String collectionName = item.optString("name");
+                        
+                        if ("prb".equalsIgnoreCase(collectionName)) {
+                        	continue;
+                        }
+                        JSONObject collectionObj = new JSONObject();
+                        collectionObj.put("id", collectionId);
+                        collectionObj.put("name", collectionName);
+
+                    	// Llamada recursiva para obtener hijos y gráficas de esta colección
+                        JSONArray subItems = getChildCollectionNamesEstandar(collectionId);
+                        
+                        if (subItems.length() > 0) {
+                            collectionObj.put("children", subItems);
+                        }
+                        
+                        children.put(collectionObj);
+                        
+                    } 
+                    else {
+                        int cardId = item.getInt("id");
+                        String cardName = item.optString("name");
+                        
+                        // Crea un objeto JSON para la gráfica
+                        JSONObject cardObj = new JSONObject();
+                        cardObj.put("id", cardId);
+                        cardObj.put("name", cardName);
+                        cardObj.put("type", model); 
+                        
+                        children.put(cardObj);
+                    }
+                }
+            }
+        }
+        return children;
+    }
+    
+    public static Integer getPersonalCollectionIdByUserEmail(String email, String sessionToken) throws IOException, JSONException {
+        String endpoint = url + "/api/user";
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-Metabase-Session", sessionToken);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONObject json = new JSONObject(result);
+                JSONArray users = json.getJSONArray("data");
+
+                for (int i = 0; i < users.length(); i++) {
+                    JSONObject user = users.getJSONObject(i);
+                    if (email.equalsIgnoreCase(user.optString("email"))) {
+                        return user.getInt("personal_collection_id");
+                    }
+                }
+            }
+        }
+
+        throw new IOException("No se encontró el usuario con email: " + email);
+    }
+    
+    public void migratePersonalCollectionsFromRootToUser() throws Exception {
+        String rootEmail = getUsRootEmail();
+        String rootPassword = getUsRootPassword();
+        String targetEmail = getUsMigrateEmail();
+        String targetPassword = getUsMigratePassword();
+
+        String sessionRoot = getApiSessionUser(rootEmail, rootPassword);
+        String sessionTarget = getApiSessionUser(targetEmail, targetPassword);
+
+        int rootCollectionId = getPersonalCollectionIdByUserEmail(rootEmail, sessionRoot);
+        int targetCollectionId = getPersonalCollectionIdByUserEmail(targetEmail, sessionTarget);
+
+        System.out.println("🔁 Migrando desde colección root ID=" + rootCollectionId + " a usuario ID=" + targetCollectionId);
+
+        JSONArray personalCollections = getChildCollectionNames(rootCollectionId, sessionRoot);
+        JSONArray targetCollections = getChildCollectionNames(targetCollectionId, sessionTarget);
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            migrateCollectionsRecursively(personalCollections, targetCollections, targetCollectionId, client, sessionRoot, sessionTarget);
+        }
+    }
+    public static Integer findSubcollectionId(int parentId, String name, String sessionToken) throws IOException, JSONException {
+        String endpoint = url + "/api/collection/" + parentId + "/items";
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-Metabase-Session", sessionToken);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONObject json = new JSONObject(result);
+                JSONArray items = json.getJSONArray("data");
+
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.getJSONObject(i);
+                    if ("collection".equals(item.optString("model")) &&
+                        name.equalsIgnoreCase(item.optString("name"))) {
+                        return item.getInt("id");
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+    
+    public void migrateFromEstandarInPersonalRoot() throws Exception {
+        String rootEmail = getUsRootEmail();
+        String rootPassword = getUsRootPassword();
+        String targetEmail = getUsMigrateEmail();
+        String targetPassword = getUsMigratePassword();
+
+        String sessionRoot = getApiSessionUser(rootEmail, rootPassword);
+        String sessionTarget = getApiSessionUser(targetEmail, targetPassword);
+
+        int rootPersonalId = getPersonalCollectionIdByUserEmail(rootEmail, sessionRoot);
+        int targetPersonalId = getPersonalCollectionIdByUserEmail(targetEmail, sessionTarget);
+
+        Integer estandarId = findSubcollectionId(rootPersonalId, "Estandar", sessionRoot);
+        if (estandarId == null) {
+            throw new RuntimeException("❌ No se encontró la subcolección 'Estandar' en la colección personal del root.");
+        }
+
+        System.out.println("📂 Copiando desde colección Estandar ID=" + estandarId + " → colección personal usuario migrado ID=" + targetPersonalId);
+
+        JSONArray estandarCollections = getChildCollectionNames(estandarId, sessionRoot);
+        JSONArray targetCollections = getChildCollectionNames(targetPersonalId, sessionTarget);
+
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            migrateCollectionsRecursively(estandarCollections, targetCollections, targetPersonalId, client, sessionRoot, sessionTarget);
+        }
+    }
+
+    
+    public static void migrateCollectionsRecursively(
+    	    JSONArray sourceItems, JSONArray targetItems,
+    	    int targetParentId, CloseableHttpClient client,
+    	    String sessionSource, String sessionTarget
+    	) throws IOException, JSONException {
+
+    	    for (int i = 0; i < sourceItems.length(); i++) {
+    	        JSONObject item = sourceItems.getJSONObject(i);
+    	        String name = item.getString("name");
+
+    	        boolean exists = existsByName(targetItems, name);
+    	        int newCollectionId = -1;
+
+    	        if (item.has("children")) {
+    	            if (!exists) {
+    	                newCollectionId = createCollectionWithSession(name, targetParentId, client, sessionTarget);
+    	                System.out.println("📁 Copiando colección: " + name);
+    	            } else {
+    	                System.out.println("⏭️ Ya existe colección: " + name);
+    	                continue;
+    	            }
+
+    	            JSONArray children = item.getJSONArray("children");
+    	            migrateCollectionsRecursively(children, new JSONArray(), newCollectionId, client, sessionSource, sessionTarget);
+    	        } else {
+    	            String type = item.optString("type");
+    	            int id = item.getInt("id");
+
+    	            if (!exists) {
+    	                if ("card".equalsIgnoreCase(type)) {
+    	                    duplicateCardToCollectionWithSessions(id, targetParentId, client, sessionSource, sessionTarget);
+    	                } else {
+    	                    System.out.println("⚠️ Tipo no soportado: " + type);
+    	                }
+    	            } else {
+    	                System.out.println("⏭️ Ya existe ítem: " + name);
+    	            }
+    	        }
+    	    }
+    	}
+
+    public static int createCollectionWithSession(String name, int parentId, CloseableHttpClient client, String sessionToken) throws IOException, JSONException {
+        String endpoint = url + "/api/collection";
+        HttpPost post = new HttpPost(endpoint);
+        post.setHeader("Content-Type", "application/json");
+        post.setHeader("X-Metabase-Session", sessionToken);
+
+        JSONObject body = new JSONObject();
+        body.put("name", name);
+        body.put("parent_id", parentId);
+        body.put("description", "Copiado automáticamente desde Java");
+
+        post.setEntity(new StringEntity(body.toString(), "UTF-8"));
+
+        try (CloseableHttpResponse response = client.execute(post)) {
+            String result = EntityUtils.toString(response.getEntity());
+            JSONObject json = new JSONObject(result);
+            return json.getInt("id");
+        }
+    }
+    
+    public static void duplicateCardToCollectionWithSessions(int sourceCardId, int targetCollectionId, CloseableHttpClient client, String sessionSource, String sessionTarget) throws IOException, JSONException {
+        // Obtener la card desde la sesión del root
+        HttpGet get = new HttpGet(url + "/api/card/" + sourceCardId);
+        get.setHeader("X-Metabase-Session", sessionSource);
+
+        JSONObject originalCard;
+        try (CloseableHttpResponse response = client.execute(get)) {
+            String json = EntityUtils.toString(response.getEntity());
+            originalCard = new JSONObject(json);
+        }
+
+        // Modificar y reenviar con sesión destino
+        originalCard.put("collection_id", targetCollectionId);
+        originalCard.put("description", "Copia automática");
+
+        HttpPost post = new HttpPost(url + "/api/card");
+        post.setHeader("Content-Type", "application/json");
+        post.setHeader("X-Metabase-Session", sessionTarget);
+        post.setEntity(new StringEntity(originalCard.toString(), "UTF-8"));
+
+        try (CloseableHttpResponse response = client.execute(post)) {
+            String result = EntityUtils.toString(response.getEntity());
+            JSONObject resJson = new JSONObject(result);
+            System.out.println("✅ Card duplicada: " + resJson.getString("name") + " → ID nuevo: " + resJson.getInt("id"));
+        }
+    }
+
+    public static int createCollection(String name, int parentId, CloseableHttpClient client) throws IOException, JSONException {
+        String endpoint = url + "/api/collection";
+        HttpPost post = new HttpPost(endpoint);
+        post.setHeader("X-API-Key", apiKey);
+        post.setHeader("Content-Type", "application/json");
+        post.setHeader("X-Metabase-Session", ApiSessionUR);
+
+        JSONObject body = new JSONObject();
+        body.put("name", name);
+        body.put("parent_id", parentId);
+        body.put("description", "Copiado automáticamente");
+        post.setEntity(new StringEntity(body.toString(), "UTF-8"));
+
+        try (CloseableHttpResponse response = client.execute(post)) {
+            String result = EntityUtils.toString(response.getEntity());
+            JSONObject json = new JSONObject(result);
+            System.out.println("✅ Colección creada: " + name + " (ID: " + json.getInt("id") + ")");
+            return json.getInt("id");
+        }
+    }
+
+    public static void duplicateCardToCollection(int sourceCardId, int targetCollectionId, CloseableHttpClient client) throws IOException, JSONException {
+        // Paso 1: Obtener la definición original
+        HttpGet get = new HttpGet(url + "/api/card/" + sourceCardId);
+        get.setHeader("X-API-Key", apiKey);
+        get.setHeader("X-Metabase-Session", ApiSessionUR);
+
+        JSONObject originalCard;
+        try (CloseableHttpResponse response = client.execute(get)) {
+            String json = EntityUtils.toString(response.getEntity());
+            originalCard = new JSONObject(json);
+        }
+
+        // Paso 2: Modificar descripción y colección destino
+        originalCard.put("collection_id", targetCollectionId);
+        originalCard.put("description", "Copia automática realizada desde Java");
+
+        // Paso 3: Enviar POST para crear la copia
+        HttpPost post = new HttpPost(url + "/api/card");
+        post.setHeader("X-API-Key", apiKey);
+        post.setHeader("X-Metabase-Session", ApiSessionUR);
+        post.setHeader("Content-Type", "application/json");
+        post.setEntity(new StringEntity(originalCard.toString(), "UTF-8"));
+
+        try (CloseableHttpResponse response = client.execute(post)) {
+            String result = EntityUtils.toString(response.getEntity());
+            JSONObject resJson = new JSONObject(result);
+            System.out.println("✅ Card duplicada: " + resJson.getString("name") + " → ID nuevo: " + resJson.getInt("id"));
+        }
+    }
+
+    public static boolean collectionExists(String collectionName, int parentId) throws IOException, JSONException {
+        String endpoint = url + "/api/collection/" + parentId;
+        
+        try (CloseableHttpClient client = HttpClients.createDefault()) {
+            HttpGet get = new HttpGet(endpoint);
+            get.setHeader("X-API-Key", apiKey);
+            get.setHeader("X-Metabase-Session", ApiSessionUR);
+
+            try (CloseableHttpResponse response = client.execute(get)) {
+                String result = EntityUtils.toString(response.getEntity());
+                JSONObject collectionData = new JSONObject(result);
+                JSONArray children = collectionData.optJSONArray("children");
+
+                if (children != null) {
+                    for (int i = 0; i < children.length(); i++) {
+                        JSONObject child = children.getJSONObject(i);
+                        String existingName = child.optString("name");
+                        if (existingName.equalsIgnoreCase(collectionName)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    
+
+
+    
+    
+    
+    public static String getPersonalCollectionId() throws IOException, JSONException {
+
+	    try (CloseableHttpClient client = HttpClients.createDefault()) {
+	        HttpGet get = new HttpGet(endpoint);
+	        get.setHeader("X-API-Key", apiKey);
+
+	        try (CloseableHttpResponse response = client.execute(get)) {
+	            String json = EntityUtils.toString(response.getEntity());
+	            JSONArray collections = new JSONArray(json);
+
+	            for (int i = 0; i < collections.length(); i++) {
+	                JSONObject collection = collections.getJSONObject(i);
+	                String name = collection.optString("name");
+	                // Aquí el filtro debe coincidir con el nombre EXACTO o parcial, según tu caso
+	                if (name != null && (name.equalsIgnoreCase("Personal") || name.toLowerCase().contains("personal"))) {
+	                    String id = collection.optString("id");
+	                    System.out.println("🧩 ID de colección 'Personal': " + id);
+
+	                    return id;
+	                }
+	            }
+	        }
+	    }
+
+	    System.out.println("No se encontró la colección 'Personal'");
+	    return null;
+	}
+    
+    public static JSONArray getSubcollections(String personalCollectionId) throws IOException, JSONException {
+
+	    String endpoint = url + "/api/collection/tree";
+
+	    try (CloseableHttpClient client = HttpClients.createDefault()) {
+	        HttpGet get = new HttpGet(endpoint);
+	        get.setHeader("X-API-Key", apiKey);
+
+	        try (CloseableHttpResponse response = client.execute(get)) {
+	            String json = EntityUtils.toString(response.getEntity());
+	            JSONArray tree = new JSONArray(json);
+
+	            // Buscar la colección con id == personalCollectionId
+	            for (int i = 0; i < tree.length(); i++) {
+	                JSONObject collection = tree.getJSONObject(i);
+	                String id = collection.optString("id");
+	                if (id.equals(personalCollectionId)) {
+	                    // Retornar el arreglo 'children' o arreglo vacío si no existe
+	                	
+	                    return collection.has("children") ? collection.getJSONArray("children") : new JSONArray();
+	                }
+	            }
+	        }catch (Exception e) {
+			}
+	    }
+	    System.out.println("No se encontró la colección personal en el árbol");
+	    return new JSONArray();
+	}
+	
+	
+    public static String genUUID() {
+	    return java.util.UUID.randomUUID().toString().replace("-", "").toUpperCase();
+	  }
+
+    // Métodos existentes que se mantienen igual
+    public static String getApiKeyUsRoot() throws IOException{
+		String apiKey = props.containsKey("URMETABASE_API_KEY") ? props.getProperty("URMETABASE_API_KEY") : "N/A";
+		return apiKey;
+	}
+    
+    public static String getApiKeyUsMigrate() throws IOException{
+		String apiKey = props.containsKey("UMMETABASE_API_KEY") ? props.getProperty("URMETABASE_API_KEY") : "N/A";
+		return apiKey;
+	}
+    
+	
+	
+	public static String getUsRootEmail() throws IOException{
+		String apiKey = props.containsKey("METABASE_USROOT") ? props.getProperty("METABASE_USROOT") : "N/A";
+		return apiKey;
+	}
+	public static String getUsRootPassword() throws IOException{
+		String apiKey = props.containsKey("METABASE_USROOTPASS") ? props.getProperty("METABASE_USROOTPASS") : "N/A";
+		return apiKey;
+	}
+	public static String getUsMigrateEmail() throws IOException{
+		String apiKey = props.containsKey("METABASE_USMIGRATE") ? props.getProperty("METABASE_USMIGRATE") : "N/A";
+		return apiKey;
+	}
+	public static String getUsMigratePassword() throws IOException{
+		String apiKey = props.containsKey("METABASE_USMIGRATEPASS") ? props.getProperty("METABASE_USMIGRATEPASS") : "N/A";
+		return apiKey;
+	}
+	
+	public static String getUrl() throws IOException {
+		String url = props.getProperty("METABASE_URL");
+		return url;
+	}
+//	public static String getApiSessionUsRoot() throws IOException {
+//		String endpoint= url + "/api/session"; 
+//		try (CloseableHttpClient client = HttpClients.createDefault()) {
+//	    	HttpGet get = new HttpGet(endpoint);
+//			get.setHeader("X-API-Key", apiKey);
+//			String ApiSession;
+//			try (CloseableHttpResponse response = client.execute(get)){
+//				HttpEntity ent= response.getEntity();
+//				if (ent!=null) {
+//					return EntityUtils.toString(ent);
+//				} else {
+//					throw new IOException("Respuesta vacía del servidor");
+//				}
+//			}
+//			
+//		}		
+//	}
+	public static String getApiSessionUser(String useremail, String userpassword) throws IOException, JSONException{
+		String credentials= useremail+ ":" + userpassword ;
+	    String encodedCreds = Base64.getEncoder().encodeToString(credentials.getBytes());	    
+	    String endpoint = url + "/api/session";
+	 // Cuerpo de la petición en JSON
+	    JSONObject body = new JSONObject();
+	    body.put("username", useremail);
+	    body.put("password", userpassword);
+	    HttpPost post = new HttpPost(endpoint);
+	    post.setHeader("Content-Type", "application/json");
+	    post.setEntity(new StringEntity(body.toString(), StandardCharsets.UTF_8));
+	    try (CloseableHttpClient client = HttpClients.createDefault();
+	            CloseableHttpResponse response = client.execute(post)) {
+	           HttpEntity entity = response.getEntity();
+	           if (entity != null) {
+	               String result = EntityUtils.toString(entity).trim();
+	               JSONObject jsonResponse = new JSONObject(result);
+	               System.out.println(jsonResponse.getString("id"));
+	               return jsonResponse.getString("id").toString();
+	           }
+	       }
+	       return null;
+	   }
+	
+//	public static String getApiSessionUsMigrate() throws IOException {
+//		String endpoint= url + "/api/session"; 
+//		try (CloseableHttpClient client = HttpClients.createDefault()) {
+//	    	HttpGet get = new HttpGet(endpoint);
+//			get.setHeader("X-API-Key", apiKey);
+//			String ApiSession;
+//			try (CloseableHttpResponse response = client.execute(get)){
+//				HttpEntity ent= response.getEntity();
+//				if (ent!=null) {
+//					return EntityUtils.toString(ent);
+//				} else {
+//					throw new IOException("Respuesta vacía del servidor");
+//				}
+//			}
+//			
+//		}		
+//	}
+	
+	public static String getId() throws IOException {
+		String idDashboard = props.getProperty("DASHBOARD_ID");
+		return idDashboard;
+	}
+}
