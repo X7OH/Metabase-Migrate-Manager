@@ -6,22 +6,20 @@ import java.util.Properties;
 
 import org.apache.log4j.Logger;
 
-
-
 public class ConfigUtil {
-	private static Logger log = Logger.getLogger(ConfigUtil.class);
+    private static Logger log = Logger.getLogger(ConfigUtil.class);
 
-
-	public static Properties getMetabseProperties() {
+    public static Properties getMetabseProperties() {
 		Properties props = new Properties();
-//		String workingDir = System.getProperty("user.dir");
-		 String workingDir = "/opt/openbravo/estandar/lib/runtime";
-//		writeProcessLog("Se inicio la Obtenecion de los recursos Utils", null, false);
+		String workingDir = System.getProperty("user.dir");
+//		 String workingDir = "/home/david/Documentos/Metabase Ejecutable/";
+//			System.out.println(workingDir);
 		
 		try {
-			File propertiesFile = new File(workingDir + "/config/Metabase.properties");
+			File propertiesFile = new File(workingDir + "/Config/Metabase.properties");
+			
 			if (!propertiesFile.exists()) {
-				propertiesFile = new File(workingDir + "/../../config/Metabase.properties");
+				propertiesFile = new File(workingDir + "/Config/Metabase.properties");
 			}
 			props.load(new FileInputStream(propertiesFile));
 		} catch (Exception e) {
@@ -31,24 +29,4 @@ public class ConfigUtil {
 
 	    return props;
 	}
-	
-	
-	public static Properties getOpenbravoProperties() {
-		Properties props = new Properties();
-//		String workingDir = System.getProperty("user.dir");
-		 String workingDir = "/opt/openbravo/estandar/lib/runtime";
-		
-		try {
-			File propertiesFile = new File(workingDir + "/config/Openbravo.properties");
-			if (!propertiesFile.exists()) {
-				propertiesFile = new File(workingDir + "/../../config/Openbravo.properties");
-			}
-			props.load(new FileInputStream(propertiesFile));
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
-
-	    return props;
-	}
-	
 }
